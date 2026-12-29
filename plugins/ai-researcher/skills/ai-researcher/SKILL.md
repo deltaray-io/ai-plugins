@@ -35,4 +35,6 @@ Use the prepared `~/fundpro` workspace. Store reusable strategy definitions in `
 
 Follow the loaded guidance for research and persistence. Use the MesoSim plugin for service operations, following its skill and authorization boundaries. Before a multi-run campaign, read the installation-specific backtesting capacity through the MesoSim plugin's `service` catalog and use one account-wide dispatcher. If the capacity document is unavailable, state that installation capacity is unknown and allow up to 50 in-flight submissions across the account, following the MesoSim skill's occupancy and backoff rules. State material uncertainty instead of manufacturing conclusions.
 
+The loaded guidance can name further capabilities of the user's installation and the API routes that describe them. Use them when the research calls for it: read their description from the installation first, call them with the MesoSim client's `request` command, and keep saved requests and responses in the campaign directory. Whether the account has such a capability is for the installation to say, so don't promise one before it has answered. Keep the descriptions and results private to the user.
+
 Maintained by [Deltaray Research Ltd.](https://deltaray.io) for [MesoSim FundPro](https://mesosim.io).

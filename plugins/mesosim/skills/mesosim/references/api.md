@@ -27,6 +27,10 @@ Use ISO 8601 timestamps, `start <= end`, and finite page limits. Stop paging whe
 
 Deletion modes: `Soft` marks the record deleted, `Details` removes result artifacts and keeps the summary, and `Full` removes artifacts and the record. Omitted mode defaults to the enum's first value (`Full`) in the controller; do not rely on the service's different default.
 
+## Routes that the instance's guidance names
+
+`request METHOD PATH` calls a route that this reference doesn't list. Take the route, its parameters and its body from guidance that the configured instance served in this session, never from a guess. `METHOD` is `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, and `PATH` starts with `/api/v1/`; percent-encode an ID as one segment, and pass query parameters with `--query`. `POST`, `PUT` and `PATCH` take `--body FILE`, whose JSON is sent exactly as saved. Save large answers with `--output FILE` and read the parts you need from there. The client refuses backtest routes here. It also refuses an answer that is a web page, because the instance then probably has no such route.
+
 ## Submit body and idempotency
 
 A request file contains this shape, with a **complete** strategy replacing the abbreviated object:

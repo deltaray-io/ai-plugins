@@ -1,6 +1,6 @@
-import { readFile, open, rename, unlink } from 'node:fs/promises';
+import { readFile, open, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { InputError } from './config.mjs';
 
 const manifest = JSON.parse(await readFile(new URL('../../.codex-plugin/plugin.json', import.meta.url), 'utf8'));
@@ -8,9 +8,24 @@ export const version = manifest.version;
 const resources = ['status', 'analytics', 'strategy-definition', 'events', 'navs', 'external-data', 'sharing'];
 const idPattern = '[A-Za-z0-9_~!$&\x27()*+,;=:@%.-]+';
 
+// Routes this client doesn't know, which guidance from the configured instance names to its own users. The instance
+// authorizes them; the checks here keep the request on its API and leave backtests to the commands that check them.
+function validateGuidedRequest({ method, path, body, output }) {
+  if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) throw new InputError('Use GET, POST, PUT, PATCH or DELETE.');
+  if (!new RegExp(`^/api/v1(?:/${idPattern})+$`).test(path)) throw new InputError('Supply an /api/v1/ path as the guidance states it, and its query parameters with --query.');
+  const segments = path.split('/').slice(3).map(segment => {
+    try { return decodeURIComponent(segment); } catch { throw new InputError('Invalid encoding in the API path.'); }
+  });
+  if (segments.some(segment => segment === '.' || segment === '..' || /[\/\\\x00-\x1f\x7f]/.test(segment))) throw new InputError('Invalid API path segment.');
+  if (/^backtest/i.test(segments[0])) throw new InputError('Use the named commands for backtests.');
+  if (body && !['POST', 'PUT', 'PATCH'].includes(method)) throw new InputError('This method does not accept a JSON body.');
+  if (body && output && resolve(body) === resolve(output)) throw new InputError('Response output must not overwrite the request file.');
+}
+
 export function validateRequest(request) {
   const { method, path, query = [], body, output, timeout = 60 } = request;
   if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 3600) throw new InputError('Timeout must be between 0 and 3600 seconds.');
+  if (request.guided) return validateGuidedRequest(request);
   const match = path.match(new RegExp(`^/api/v1/backtest/(${idPattern})(?:/([a-z-]+))?$`));
   if (match) {
     let decoded;
@@ -57,12 +72,32 @@ export async function readJsonFile(path) {
   return { text, value: JSON.parse(text) };
 }
 
+// Where the answer goes is settled before anything is sent: a missing folder is reported then, and a link that changes
+// while the request runs can't lead the answer elsewhere.
+async function destination(path) {
+  const full = resolve(path);
+  const folder = await realpath(dirname(full)).catch(() => { throw new InputError('The folder for --output does not exist. Nothing was sent.'); });
+  return join(folder, basename(full));
+}
+
+// One file under two names, such as through a linked folder. A file that doesn't exist yet is no other file.
+async function isSameFile(first, second) {
+  const [a, b] = await Promise.all([first, second].map(path => stat(path, { bigint: true }).catch(() => undefined)));
+  return a !== undefined && b !== undefined && a.dev === b.dev && a.ino === b.ino;
+}
+
 export function validateStrategy(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       typeof value.StrategyName !== 'string' || !value.StrategyName.trim() || value.StrategyName.length > 128 ||
       typeof value.Backtest?.Name !== 'string' || !value.Backtest.Name.trim() || value.Backtest.Name.length > 250) {
     throw new InputError('Supply a complete v3 strategy with StrategyName and Backtest.Name. Local checks do not validate the full strategy.');
   }
+}
+
+function validateSubmission(value) {
+  validateStrategy(value?.StrategyDefinition);
+  if (typeof value.IdempotencyKey !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(value.IdempotencyKey)) throw new InputError('A saved IdempotencyKey is required. Use prepare for an intended new run; reuse the original file for recovery.');
+  if (typeof value.Shared !== 'boolean') throw new InputError('Submission must explicitly set Shared to true or false.');
 }
 
 export async function prepareSubmission(strategyPath, output, shared = false) {
@@ -79,13 +114,13 @@ export async function prepareSubmission(strategyPath, output, shared = false) {
 
 export async function requestApi(config, request, { stdout = process.stdout, stderr = process.stderr, fetchImpl = fetch } = {}) {
   validateRequest(request);
-  const { method, path, query = [], body, output, timeout = 60 } = request;
+  const { method, path, query = [], body, timeout = 60 } = request;
+  const output = request.output && await destination(request.output);
   let data;
+  if (body && output && await isSameFile(body, output)) throw new InputError('Response output must not overwrite the request file.');
   if (body) {
     const parsed = await readJsonFile(body);
-    validateStrategy(parsed.value?.StrategyDefinition);
-    if (typeof parsed.value.IdempotencyKey !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(parsed.value.IdempotencyKey)) throw new InputError('A saved IdempotencyKey is required. Use prepare for an intended new run; reuse the original file for recovery.');
-    if (typeof parsed.value.Shared !== 'boolean') throw new InputError('Submission must explicitly set Shared to true or false.');
+    if (!request.guided) validateSubmission(parsed.value);
     data = parsed.text;
   }
   const url = new URL(config.origin + path);
@@ -107,8 +142,14 @@ export async function requestApi(config, request, { stdout = process.stdout, std
     stderr.write(redact(Buffer.concat(chunks).toString('utf8')) + '\n');
     return 1;
   }
+  // An instance without the route can answer with its web application's page.
+  if (request.guided && /^\s*text\/html\b/i.test(response.headers.get('content-type') ?? '')) {
+    await response.body?.cancel();
+    stderr.write('The instance answered with a web page instead of an API response, so it probably has no such route. Check the path against the guidance, and the state before you repeat a request that changes something.\n');
+    return 1;
+  }
   // Write beside the destination, then rename only after a complete transfer.
-  const temporary = output ? `${resolve(output)}.${randomUUID()}.part` : undefined;
+  const temporary = output ? `${output}.${randomUUID()}.part` : undefined;
   let file;
   try {
     if (temporary) file = await open(temporary, 'wx', 0o600);
@@ -116,7 +157,7 @@ export async function requestApi(config, request, { stdout = process.stdout, std
       if (file) await file.writeFile(chunk);
       else await new Promise((accept, reject) => stdout.write(Buffer.from(chunk), error => error ? reject(error) : accept()));
     }
-    if (file) { await file.close(); file = undefined; await rename(temporary, resolve(output)); }
+    if (file) { await file.close(); file = undefined; await rename(temporary, output); }
   } finally {
     if (file) await file.close();
     if (temporary) await unlink(temporary).catch(() => {});

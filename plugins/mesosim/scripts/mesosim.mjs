@@ -23,11 +23,13 @@ Usage: node <plugin-root>/scripts/mesosim.mjs <command> [arguments]
   sharing ID [--enabled true|false]         GET/POST /api/v1/backtest/{id}/sharing
   delete ID --mode Soft|Details|Full        DELETE /api/v1/backtest/{id}
   GET|PUT|POST|DELETE /api/v1/...            Raw documented endpoint access
+  request METHOD /api/v1/...                 A further route that your instance's own guidance names;
+                                           METHOD is GET, POST, PUT, PATCH or DELETE
 
 Request options: --query KEY=VALUE (repeatable), --output FILE, --timeout SECONDS (default 60)
 List defaults: start=1970-01-01T00:00:00.000Z, end=current UTC time, page=0, pageSize=20.
 List dates filter creation time. Raw GET /api/v1/backtests requires start and end.
-Raw submission option: --body REQUEST.json
+Raw submission option: --body REQUEST.json; request takes --body for POST, PUT and PATCH
 Credentials: home-directory .env.mesosim; environment variables do not override it.
 No redirects or automatic retries. Exit codes: 0 success, 1 HTTP error, 2 input/transport error.
 `;
@@ -42,7 +44,7 @@ export function parseArgs(argv) {
     const key = arg.slice(2);
     if (!['query', 'body', 'output', 'timeout', 'mode', 'enabled', 'shared'].includes(key)) throw new InputError('Unknown option. Run --help for usage.');
     const value = args[++index];
-    if (value === undefined || value.startsWith('--')) throw new InputError('An option value is missing.');
+    if (!value || value.startsWith('--')) throw new InputError('An option value is missing.');
     if (key === 'query') {
       const equals = value.indexOf('=');
       if (equals < 1) throw new InputError('Each --query must be KEY=VALUE.');
@@ -54,7 +56,7 @@ export function parseArgs(argv) {
   }
   const local = ['setup', 'docs', 'prepare'].includes(command);
   const allowed = local ? (command === 'prepare' ? ['output', 'shared'] : []) : ['output', 'timeout', 'query'];
-  if (['GET', 'PUT', 'POST', 'DELETE'].includes(command)) allowed.push('body');
+  if (['GET', 'PUT', 'POST', 'DELETE', 'request'].includes(command)) allowed.push('body');
   if (command === 'delete') allowed.push('mode');
   if (command === 'sharing') allowed.push('enabled');
   for (const key of Object.keys(options)) {
@@ -62,8 +64,9 @@ export function parseArgs(argv) {
     if (!allowed.includes(key)) throw new InputError('Option is not supported by this command.');
   }
   const noArgs = ['setup', 'docs', 'list'].includes(command);
-  if (positionals.length !== (noArgs ? 0 : 1)) throw new InputError('Wrong number of command arguments. Run --help for usage.');
+  if (positionals.length !== (noArgs ? 0 : command === 'request' ? 2 : 1)) throw new InputError('Wrong number of command arguments. Run --help for usage.');
   if (local) return { command, positionals, options };
+  if (command === 'request') return { command, request: { method: positionals[0], path: positionals[1], guided: true, ...options } };
   let method = 'GET';
   let path;
   if (['GET', 'PUT', 'POST', 'DELETE'].includes(command)) {
@@ -95,6 +98,7 @@ export function parseArgs(argv) {
 export async function main(argv = process.argv.slice(2)) {
   if (!argv.length || (argv.length === 1 && ['--help', '-h', 'help'].includes(argv[0]))) { console.log(help); return 0; }
   if (argv.length === 1 && argv[0] === '--version') { console.log(version); return 0; }
+  let recovery = 'recover an uncertain submission with the same saved request.';
   try {
     const parsed = parseArgs(argv);
     if (parsed.command === 'prepare') {
@@ -114,9 +118,10 @@ export async function main(argv = process.argv.slice(2)) {
       return status.configuration === 'ready' ? 0 : 2;
     }
     const config = await loadConfig();
+    if (parsed.request.guided) recovery = 'if the request could have changed something, read the state or follow the guidance before you repeat it.';
     return await requestApi(config, parsed.request);
   } catch (error) {
-    console.error(error instanceof InputError ? error.message : 'Request/configuration failed. Check arguments, files, connectivity, and the home-directory .env.mesosim. Never paste the key into chat. No automatic retry was made; recover an uncertain submission with the same saved request.');
+    console.error(error instanceof InputError ? error.message : `Request/configuration failed. Check arguments, files, connectivity, and the home-directory .env.mesosim. Never paste the key into chat. No automatic retry was made; ${recovery}`);
     return 2;
   }
 }
