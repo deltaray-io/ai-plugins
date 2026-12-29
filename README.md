@@ -100,6 +100,8 @@ In Codex, request the operation through the MesoSim skill. In Claude, use the co
 | `/mesosim:sharing ID [--enabled true\|false]` | `GET` or `POST /api/v1/backtest/{id}/sharing` |
 | `/mesosim:delete ID --mode Soft\|Details\|Full` | `DELETE /api/v1/backtest/{id}` |
 
+FundPro guidance can name further routes of your installation. The MesoSim client calls them with `request METHOD /api/v1/...`, as that guidance describes.
+
 See the complete [API contract](plugins/mesosim/skills/mesosim/references/api.md) for filters, statuses, entitlements, idempotency, and deletion modes.
 
 ## License

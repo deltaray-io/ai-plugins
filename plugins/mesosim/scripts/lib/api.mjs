@@ -8,9 +8,25 @@ export const version = manifest.version;
 const resources = ['status', 'analytics', 'strategy-definition', 'events', 'navs', 'external-data', 'sharing'];
 const idPattern = '[A-Za-z0-9_~!$&\x27()*+,;=:@%.-]+';
 
+// Routes this client doesn't know, which guidance from the configured instance names to its own users. The instance
+// authorizes them; the checks here keep the request on its API and leave backtests to the commands that check them.
+function validateGuidedRequest({ method, path, query = [], body, output }) {
+  if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) throw new InputError('Use GET, POST, PUT, PATCH or DELETE.');
+  if (!new RegExp(`^/api/v1(?:/${idPattern})+$`).test(path)) throw new InputError('Supply an /api/v1/ path as the guidance states it, and its query parameters with --query.');
+  const segments = path.split('/').slice(3).map(segment => {
+    try { return decodeURIComponent(segment); } catch { throw new InputError('Invalid encoding in the API path.'); }
+  });
+  if (segments.some(segment => segment === '.' || segment === '..' || /[\/\\\x00-\x1f\x7f]/.test(segment))) throw new InputError('Invalid API path segment.');
+  if (/^backtest/i.test(segments[0])) throw new InputError('Use the named commands for backtests.');
+  if (new Set(query.map(([key]) => key)).size !== query.length) throw new InputError('Duplicate query parameter.');
+  if (body && !['POST', 'PUT', 'PATCH'].includes(method)) throw new InputError('This method does not accept a JSON body.');
+  if (body && output && resolve(body) === resolve(output)) throw new InputError('Response output must not overwrite the request file.');
+}
+
 export function validateRequest(request) {
   const { method, path, query = [], body, output, timeout = 60 } = request;
   if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 3600) throw new InputError('Timeout must be between 0 and 3600 seconds.');
+  if (request.guided) return validateGuidedRequest(request);
   const match = path.match(new RegExp(`^/api/v1/backtest/(${idPattern})(?:/([a-z-]+))?$`));
   if (match) {
     let decoded;
@@ -65,6 +81,12 @@ export function validateStrategy(value) {
   }
 }
 
+function validateSubmission(value) {
+  validateStrategy(value?.StrategyDefinition);
+  if (typeof value.IdempotencyKey !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(value.IdempotencyKey)) throw new InputError('A saved IdempotencyKey is required. Use prepare for an intended new run; reuse the original file for recovery.');
+  if (typeof value.Shared !== 'boolean') throw new InputError('Submission must explicitly set Shared to true or false.');
+}
+
 export async function prepareSubmission(strategyPath, output, shared = false) {
   if (!output) throw new InputError('prepare requires --output for the saved submission.');
   const { text, value } = await readJsonFile(strategyPath);
@@ -83,9 +105,7 @@ export async function requestApi(config, request, { stdout = process.stdout, std
   let data;
   if (body) {
     const parsed = await readJsonFile(body);
-    validateStrategy(parsed.value?.StrategyDefinition);
-    if (typeof parsed.value.IdempotencyKey !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(parsed.value.IdempotencyKey)) throw new InputError('A saved IdempotencyKey is required. Use prepare for an intended new run; reuse the original file for recovery.');
-    if (typeof parsed.value.Shared !== 'boolean') throw new InputError('Submission must explicitly set Shared to true or false.');
+    if (!request.guided) validateSubmission(parsed.value);
     data = parsed.text;
   }
   const url = new URL(config.origin + path);
@@ -105,6 +125,12 @@ export async function requestApi(config, request, { stdout = process.stdout, std
       if (size >= 65536) break;
     }
     stderr.write(redact(Buffer.concat(chunks).toString('utf8')) + '\n');
+    return 1;
+  }
+  // An instance without the route can answer with its web application's page.
+  if (request.guided && /^\s*text\/html\b/i.test(response.headers.get('content-type') ?? '')) {
+    await response.body?.cancel();
+    stderr.write('The instance answered with a web page instead of an API response: it has no such route. Check the path against the guidance.\n');
     return 1;
   }
   // Write beside the destination, then rename only after a complete transfer.

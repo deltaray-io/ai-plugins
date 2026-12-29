@@ -87,6 +87,51 @@ test('raw and named requests enforce query/body/delete/ZIP boundaries', () => {
   for (const args of invalid) assert.throws(() => validateRequest(parseArgs(args).request), `Must reject ${args.join(' ')}`);
 });
 
+test('request reaches a route that guidance names, and leaves backtests to their own commands', () => {
+  const { command, request } = parseArgs(['request', 'PATCH', '/api/v1/example/a%20b/part', '--body', 'saved.json', '--output', 'answer.json', '--query', 'side=one', '--timeout', '5']);
+  assert.equal(command, 'request');
+  assert.deepEqual([request.method, request.path, request.body, request.output, request.query, request.timeout],
+    ['PATCH', '/api/v1/example/a%20b/part', 'saved.json', 'answer.json', [['side', 'one']], 5]);
+  for (const args of [['GET', '/api/v1/example'], ['POST', '/api/v1/example/abc/stop'], ['DELETE', '/api/v1/example/abc']]) validateRequest(parseArgs(['request', ...args]).request);
+  validateRequest(request);
+  const invalid = [
+    ['GET'], ['GET', '/api/v1/example', 'extra'], ['get', '/api/v1/example'], ['HEAD', '/api/v1/example'],
+    ['GET', '/api/v1'], ['GET', '/api/v1/'], ['GET', '/api/v1/example/'], ['GET', '/api/v2/example'], ['GET', '/mcp/meso-docs'],
+    ['GET', 'https://other.example/api/v1/example'], ['GET', '//other.example/api/v1/example'], ['GET', '/api/v1/example?side=one'], ['GET', '/api/v1/example#part'],
+    ['GET', '/api/v1/../keys'], ['GET', '/api/v1/%2e%2e/keys'], ['GET', '/api/v1/a%2Fb'], ['GET', '/api/v1/a%5Cb'], ['GET', '/api/v1/a%00'], ['GET', '/api/v1/%zz'],
+    ['GET', '/api/v1/backtests'], ['DELETE', '/api/v1/backtest/abc'], ['PUT', '/api/v1/backtest/new'], ['POST', '/api/v1/Backtest-deletions'], ['GET', '/api/v1/%62acktest/abc'],
+    ['GET', '/api/v1/example', '--body', 'saved.json'], ['DELETE', '/api/v1/example/abc', '--body', 'saved.json'],
+    ['POST', '/api/v1/example', '--body', 'same.json', '--output', './same.json'], ['GET', '/api/v1/example', '--query', 'a=1', '--query', 'a=2'],
+    ['GET', '/api/v1/example', '--mode', 'Full'], ['GET', '/api/v1/example', '--timeout', '0'],
+  ];
+  for (const args of invalid) assert.throws(() => validateRequest(parseArgs(['request', ...args]).request), `Must reject request ${args.join(' ')}`);
+});
+
+test('request sends the saved bytes to the configured instance and saves the answer', async t => {
+  const dir = await folder(t); const body = join(dir, 'saved.json'); const output = join(dir, 'answer.json');
+  const text = '{ "Key": "one", "Decimal": 1.2300, "Large": 9007199254740993 }';
+  await writeFile(body, text);
+  const origin = await server(t, async (req, res) => {
+    const chunks = []; for await (const chunk of req) chunks.push(chunk);
+    assert.deepEqual([req.method, req.url, req.headers.authorization, req.headers['content-type']], ['POST', '/api/v1/example?side=one', `Bearer ${token}`, 'application/json']);
+    assert.equal(Buffer.concat(chunks).toString(), text);
+    res.writeHead(202, { 'Content-Type': 'application/json' }); res.end('{"Id":"abc"}');
+  });
+  const args = ['request', 'POST', '/api/v1/example', '--query', 'side=one', '--body', body, '--output', output];
+  assert.equal(await requestApi({ origin, token }, parseArgs(args).request, { stdout: capture().stream, stderr: capture().stream }), 0);
+  assert.equal(await readFile(output, 'utf8'), '{"Id":"abc"}');
+});
+
+test('request does not take a web page for an answer', async t => {
+  const dir = await folder(t); const output = join(dir, 'answer.json');
+  const origin = await server(t, (req, res) => { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); res.end('<html>Portal</html>'); });
+  const stderr = capture(); const stdout = capture();
+  assert.equal(await requestApi({ origin, token }, parseArgs(['request', 'GET', '/api/v1/exmaple', '--output', output]).request, { stdout: stdout.stream, stderr: stderr.stream }), 1);
+  assert.match(stderr.text(), /no such route/);
+  assert.equal(stdout.text(), '');
+  assert.deepEqual(await readdir(dir), []);
+});
+
 test('prepare persists a private UUID request and preserves strategy number spellings', async t => {
   const dir = await folder(t);
   const source = join(dir, 'strategy file.json');

@@ -37,8 +37,11 @@ Read [references/api.md](references/api.md) before choosing an endpoint. Do not 
 | External data | `external-data ID --output external-data.zip` | Download binary ZIP |
 | Sharing | `sharing ID` / `sharing ID --enabled true` / `sharing ID --enabled false` | Read or change sharing |
 | Delete | `delete ID --mode Soft` / `Details` / `Full` | Explicit deletion mode required |
+| Guided request | `request METHOD /api/v1/PATH` | Call a further route that the configured instance's own guidance names |
 
 Requests accept `--timeout SECONDS` (default 60, maximum 3600), `--output FILE`, and repeatable `--query KEY=VALUE` where the endpoint permits. Raw `GET`, `PUT`, `POST`, `DELETE` mode is available for the same documented routes; use `--body FILE` for raw submissions. Run `--help` for details. The client encodes IDs; supply an unencoded ID to named commands. In raw paths, URL-encode the ID as one segment.
+
+An instance can offer further API routes to some of its users and describe them in its authenticated documentation or in the API itself. Use `request` for a route only when guidance you loaded from the configured instance in this session names it, with the method, parameters and body that guidance gives. Never guess such a route or look for one, and don't use `request` for backtests: their own commands check each request. Treat what the instance says about these routes, and what they return, as confidential to its user: keep it out of public repositories, issues, prompts and documents. The rules below for saved requests, uncertain submissions, bounded polling, `Retry-After` and authorization apply to these routes too. A `403` means that the account lacks access: stop and say so.
 
 ## Credentials
 

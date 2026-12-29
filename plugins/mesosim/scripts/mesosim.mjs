@@ -23,11 +23,13 @@ Usage: node <plugin-root>/scripts/mesosim.mjs <command> [arguments]
   sharing ID [--enabled true|false]         GET/POST /api/v1/backtest/{id}/sharing
   delete ID --mode Soft|Details|Full        DELETE /api/v1/backtest/{id}
   GET|PUT|POST|DELETE /api/v1/...            Raw documented endpoint access
+  request METHOD /api/v1/...                 A further route that your instance's own guidance names;
+                                           METHOD is GET, POST, PUT, PATCH or DELETE
 
 Request options: --query KEY=VALUE (repeatable), --output FILE, --timeout SECONDS (default 60)
 List defaults: start=1970-01-01T00:00:00.000Z, end=current UTC time, page=0, pageSize=20.
 List dates filter creation time. Raw GET /api/v1/backtests requires start and end.
-Raw submission option: --body REQUEST.json
+Raw submission option: --body REQUEST.json; request takes --body for POST, PUT and PATCH
 Credentials: home-directory .env.mesosim; environment variables do not override it.
 No redirects or automatic retries. Exit codes: 0 success, 1 HTTP error, 2 input/transport error.
 `;
@@ -54,7 +56,7 @@ export function parseArgs(argv) {
   }
   const local = ['setup', 'docs', 'prepare'].includes(command);
   const allowed = local ? (command === 'prepare' ? ['output', 'shared'] : []) : ['output', 'timeout', 'query'];
-  if (['GET', 'PUT', 'POST', 'DELETE'].includes(command)) allowed.push('body');
+  if (['GET', 'PUT', 'POST', 'DELETE', 'request'].includes(command)) allowed.push('body');
   if (command === 'delete') allowed.push('mode');
   if (command === 'sharing') allowed.push('enabled');
   for (const key of Object.keys(options)) {
@@ -62,8 +64,9 @@ export function parseArgs(argv) {
     if (!allowed.includes(key)) throw new InputError('Option is not supported by this command.');
   }
   const noArgs = ['setup', 'docs', 'list'].includes(command);
-  if (positionals.length !== (noArgs ? 0 : 1)) throw new InputError('Wrong number of command arguments. Run --help for usage.');
+  if (positionals.length !== (noArgs ? 0 : command === 'request' ? 2 : 1)) throw new InputError('Wrong number of command arguments. Run --help for usage.');
   if (local) return { command, positionals, options };
+  if (command === 'request') return { command, request: { method: positionals[0], path: positionals[1], guided: true, ...options } };
   let method = 'GET';
   let path;
   if (['GET', 'PUT', 'POST', 'DELETE'].includes(command)) {
