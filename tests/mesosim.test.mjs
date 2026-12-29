@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readFile, writeFile, readdir, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, readdir, rm, symlink, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -136,6 +136,23 @@ test('an answer never replaces the saved request through a linked folder', async
     await assert.rejects(requestApi({ origin: 'https://example.test', token }, request, { stdout: capture().stream, stderr: capture().stream, fetchImpl }), /must not overwrite/);
     assert.equal(await readFile(body, 'utf8'), text);
   }
+});
+
+test('the place for an answer is settled before the request is sent', async t => {
+  const dir = await folder(t); const text = '{"Key":"one"}'; const io = () => ({ stdout: capture().stream, stderr: capture().stream });
+  for (const day of ['day1', 'day2']) await mkdir(join(dir, day));
+  const body = join(dir, 'day2', 'saved.json'); await writeFile(body, text);
+  await symlink(join(dir, 'day1'), join(dir, 'current'), 'junction');
+  const request = output => parseArgs(['request', 'POST', '/api/v1/example', '--body', body, '--output', output]).request;
+  const fetchImpl = async () => {
+    await unlink(join(dir, 'current')); await symlink(join(dir, 'day2'), join(dir, 'current'), 'junction');
+    return new Response('{"Id":"abc"}', { status: 202, headers: { 'Content-Type': 'application/json' } });
+  };
+  assert.equal(await requestApi({ origin: 'https://example.test', token }, request(join(dir, 'current', 'saved.json')), { ...io(), fetchImpl }), 0);
+  assert.equal(await readFile(body, 'utf8'), text);
+  assert.equal(await readFile(join(dir, 'day1', 'saved.json'), 'utf8'), '{"Id":"abc"}');
+  const unused = () => assert.fail('No request may be sent');
+  await assert.rejects(requestApi({ origin: 'https://example.test', token }, request(join(dir, 'missing', 'answer.json')), { ...io(), fetchImpl: unused }), /does not exist/);
 });
 
 test('request does not take a web page for an answer', async t => {

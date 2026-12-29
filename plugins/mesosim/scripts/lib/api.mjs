@@ -1,6 +1,6 @@
-import { readFile, open, rename, stat, unlink } from 'node:fs/promises';
+import { readFile, open, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { InputError } from './config.mjs';
 
 const manifest = JSON.parse(await readFile(new URL('../../.codex-plugin/plugin.json', import.meta.url), 'utf8'));
@@ -72,6 +72,14 @@ export async function readJsonFile(path) {
   return { text, value: JSON.parse(text) };
 }
 
+// Where the answer goes is settled before anything is sent: a missing folder is reported then, and a link that changes
+// while the request runs can't lead the answer elsewhere.
+async function destination(path) {
+  const full = resolve(path);
+  const folder = await realpath(dirname(full)).catch(() => { throw new InputError('The folder for --output does not exist. Nothing was sent.'); });
+  return join(folder, basename(full));
+}
+
 // One file under two names, such as through a linked folder. A file that doesn't exist yet is no other file.
 async function isSameFile(first, second) {
   const [a, b] = await Promise.all([first, second].map(path => stat(path, { bigint: true }).catch(() => undefined)));
@@ -107,7 +115,7 @@ export async function prepareSubmission(strategyPath, output, shared = false) {
 export async function requestApi(config, request, { stdout = process.stdout, stderr = process.stderr, fetchImpl = fetch } = {}) {
   validateRequest(request);
   const { method, path, query = [], body, timeout = 60 } = request;
-  const output = request.output && resolve(request.output); // one path for the check, the temporary file and the rename
+  const output = request.output && await destination(request.output);
   let data;
   if (body && output && await isSameFile(body, output)) throw new InputError('Response output must not overwrite the request file.');
   if (body) {
