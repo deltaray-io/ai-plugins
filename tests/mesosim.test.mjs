@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, readFile, writeFile, readdir, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile, readdir, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -92,7 +92,7 @@ test('request reaches a route that guidance names, and leaves backtests to their
   assert.equal(command, 'request');
   assert.deepEqual([request.method, request.path, request.body, request.output, request.query, request.timeout],
     ['PATCH', '/api/v1/example/a%20b/part', 'saved.json', 'answer.json', [['side', 'one']], 5]);
-  for (const args of [['GET', '/api/v1/example'], ['POST', '/api/v1/example/abc/stop'], ['DELETE', '/api/v1/example/abc']]) validateRequest(parseArgs(['request', ...args]).request);
+  for (const args of [['GET', '/api/v1/example'], ['GET', '/api/v1/example', '--query', 'id=1', '--query', 'id=2'], ['POST', '/api/v1/example/abc/stop'], ['DELETE', '/api/v1/example/abc']]) validateRequest(parseArgs(['request', ...args]).request);
   validateRequest(request);
   const invalid = [
     ['GET'], ['GET', '/api/v1/example', 'extra'], ['get', '/api/v1/example'], ['HEAD', '/api/v1/example'],
@@ -101,7 +101,7 @@ test('request reaches a route that guidance names, and leaves backtests to their
     ['GET', '/api/v1/../keys'], ['GET', '/api/v1/%2e%2e/keys'], ['GET', '/api/v1/a%2Fb'], ['GET', '/api/v1/a%5Cb'], ['GET', '/api/v1/a%00'], ['GET', '/api/v1/%zz'],
     ['GET', '/api/v1/backtests'], ['DELETE', '/api/v1/backtest/abc'], ['PUT', '/api/v1/backtest/new'], ['POST', '/api/v1/Backtest-deletions'], ['GET', '/api/v1/%62acktest/abc'],
     ['GET', '/api/v1/example', '--body', 'saved.json'], ['DELETE', '/api/v1/example/abc', '--body', 'saved.json'],
-    ['POST', '/api/v1/example', '--body', 'same.json', '--output', './same.json'], ['GET', '/api/v1/example', '--query', 'a=1', '--query', 'a=2'],
+    ['POST', '/api/v1/example', '--body', 'same.json', '--output', './same.json'],
     ['GET', '/api/v1/example', '--mode', 'Full'], ['GET', '/api/v1/example', '--timeout', '0'],
     ['POST', '/api/v1/example', '--body', ''], ['POST', '/api/v1/example', '--body', 'saved.json', '--output', ''],
   ];
@@ -127,10 +127,15 @@ test('an answer never replaces the saved request through a linked folder', async
   const dir = await folder(t); const body = join(dir, 'saved.json'); const text = '{"Key":"one"}';
   await writeFile(body, text);
   await symlink(dir, join(dir, 'linked'), 'junction');
-  const request = parseArgs(['request', 'POST', '/api/v1/example', '--body', join(dir, 'linked', 'saved.json'), '--output', body]).request;
+  // The system follows the second link before "..", so it finds another file there than the one that would be replaced.
+  await mkdir(join(dir, 'runs', 'day1'), { recursive: true }); await writeFile(join(dir, 'runs', 'saved.json'), '{}');
+  await symlink(join(dir, 'runs', 'day1'), join(dir, 'current'), 'junction');
   const fetchImpl = () => assert.fail('No request may be sent');
-  await assert.rejects(requestApi({ origin: 'https://example.test', token }, request, { stdout: capture().stream, stderr: capture().stream, fetchImpl }), /must not overwrite/);
-  assert.equal(await readFile(body, 'utf8'), text);
+  for (const output of [body, `${dir}/current/../saved.json`]) {
+    const request = parseArgs(['request', 'POST', '/api/v1/example', '--body', join(dir, 'linked', 'saved.json'), '--output', output]).request;
+    await assert.rejects(requestApi({ origin: 'https://example.test', token }, request, { stdout: capture().stream, stderr: capture().stream, fetchImpl }), /must not overwrite/);
+    assert.equal(await readFile(body, 'utf8'), text);
+  }
 });
 
 test('request does not take a web page for an answer', async t => {
@@ -277,6 +282,15 @@ test('CLI works outside plugin root, reads only home config and never prints cre
   const result = await cli(['setup'], dir, { MESOSIM_INSTANCE: 'https://wrong.example', MESOSIM_API_KEY: 'wrong-token' });
   assert.equal(result.code, 0); assert.equal(JSON.parse(result.stdout).instance, 'https://mesosim.io');
   assert.ok(!JSON.stringify(result).includes(token));
+});
+
+test('CLI advises repeating a failed submission, but not a failed guided request', async t => {
+  const dir = await folder(t);
+  await writeFile(join(dir, '.env.mesosim'), `MESOSIM_INSTANCE=http://127.0.0.1:9\nMESOSIM_API_KEY=${token}`);
+  const [named, guided] = await Promise.all([cli(['list'], dir), cli(['request', 'DELETE', '/api/v1/example/abc'], dir)]);
+  assert.deepEqual([named.code, guided.code], [2, 2]);
+  assert.match(named.stderr, /same saved request/);
+  assert.match(guided.stderr, /read the state/); assert.doesNotMatch(guided.stderr, /same saved request/);
 });
 
 test('CLI docs/help need no API credentials and missing setup explains local action', async t => {

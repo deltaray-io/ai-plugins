@@ -10,7 +10,7 @@ const idPattern = '[A-Za-z0-9_~!$&\x27()*+,;=:@%.-]+';
 
 // Routes this client doesn't know, which guidance from the configured instance names to its own users. The instance
 // authorizes them; the checks here keep the request on its API and leave backtests to the commands that check them.
-function validateGuidedRequest({ method, path, query = [], body, output }) {
+function validateGuidedRequest({ method, path, body, output }) {
   if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) throw new InputError('Use GET, POST, PUT, PATCH or DELETE.');
   if (!new RegExp(`^/api/v1(?:/${idPattern})+$`).test(path)) throw new InputError('Supply an /api/v1/ path as the guidance states it, and its query parameters with --query.');
   const segments = path.split('/').slice(3).map(segment => {
@@ -18,7 +18,6 @@ function validateGuidedRequest({ method, path, query = [], body, output }) {
   });
   if (segments.some(segment => segment === '.' || segment === '..' || /[\/\\\x00-\x1f\x7f]/.test(segment))) throw new InputError('Invalid API path segment.');
   if (/^backtest/i.test(segments[0])) throw new InputError('Use the named commands for backtests.');
-  if (new Set(query.map(([key]) => key)).size !== query.length) throw new InputError('Duplicate query parameter.');
   if (body && !['POST', 'PUT', 'PATCH'].includes(method)) throw new InputError('This method does not accept a JSON body.');
   if (body && output && resolve(body) === resolve(output)) throw new InputError('Response output must not overwrite the request file.');
 }
@@ -107,7 +106,8 @@ export async function prepareSubmission(strategyPath, output, shared = false) {
 
 export async function requestApi(config, request, { stdout = process.stdout, stderr = process.stderr, fetchImpl = fetch } = {}) {
   validateRequest(request);
-  const { method, path, query = [], body, output, timeout = 60 } = request;
+  const { method, path, query = [], body, timeout = 60 } = request;
+  const output = request.output && resolve(request.output); // one path for the check, the temporary file and the rename
   let data;
   if (body && output && await isSameFile(body, output)) throw new InputError('Response output must not overwrite the request file.');
   if (body) {
@@ -141,7 +141,7 @@ export async function requestApi(config, request, { stdout = process.stdout, std
     return 1;
   }
   // Write beside the destination, then rename only after a complete transfer.
-  const temporary = output ? `${resolve(output)}.${randomUUID()}.part` : undefined;
+  const temporary = output ? `${output}.${randomUUID()}.part` : undefined;
   let file;
   try {
     if (temporary) file = await open(temporary, 'wx', 0o600);
@@ -149,7 +149,7 @@ export async function requestApi(config, request, { stdout = process.stdout, std
       if (file) await file.writeFile(chunk);
       else await new Promise((accept, reject) => stdout.write(Buffer.from(chunk), error => error ? reject(error) : accept()));
     }
-    if (file) { await file.close(); file = undefined; await rename(temporary, resolve(output)); }
+    if (file) { await file.close(); file = undefined; await rename(temporary, output); }
   } finally {
     if (file) await file.close();
     if (temporary) await unlink(temporary).catch(() => {});

@@ -98,6 +98,7 @@ export function parseArgs(argv) {
 export async function main(argv = process.argv.slice(2)) {
   if (!argv.length || (argv.length === 1 && ['--help', '-h', 'help'].includes(argv[0]))) { console.log(help); return 0; }
   if (argv.length === 1 && argv[0] === '--version') { console.log(version); return 0; }
+  let recovery = 'recover an uncertain submission with the same saved request.';
   try {
     const parsed = parseArgs(argv);
     if (parsed.command === 'prepare') {
@@ -117,9 +118,10 @@ export async function main(argv = process.argv.slice(2)) {
       return status.configuration === 'ready' ? 0 : 2;
     }
     const config = await loadConfig();
+    if (parsed.request.guided) recovery = 'if the request could have changed something, read the state or follow the guidance before you repeat it.';
     return await requestApi(config, parsed.request);
   } catch (error) {
-    console.error(error instanceof InputError ? error.message : 'Request/configuration failed. Check arguments, files, connectivity, and the home-directory .env.mesosim. Never paste the key into chat. No automatic retry was made; recover an uncertain submission with the same saved request.');
+    console.error(error instanceof InputError ? error.message : `Request/configuration failed. Check arguments, files, connectivity, and the home-directory .env.mesosim. Never paste the key into chat. No automatic retry was made; ${recovery}`);
     return 2;
   }
 }
