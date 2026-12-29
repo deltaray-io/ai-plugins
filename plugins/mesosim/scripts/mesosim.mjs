@@ -44,7 +44,7 @@ export function parseArgs(argv) {
     const key = arg.slice(2);
     if (!['query', 'body', 'output', 'timeout', 'mode', 'enabled', 'shared'].includes(key)) throw new InputError('Unknown option. Run --help for usage.');
     const value = args[++index];
-    if (value === undefined || value.startsWith('--')) throw new InputError('An option value is missing.');
+    if (!value || value.startsWith('--')) throw new InputError('An option value is missing.');
     if (key === 'query') {
       const equals = value.indexOf('=');
       if (equals < 1) throw new InputError('Each --query must be KEY=VALUE.');

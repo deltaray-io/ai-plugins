@@ -29,7 +29,7 @@ Deletion modes: `Soft` marks the record deleted, `Details` removes result artifa
 
 ## Routes that the instance's guidance names
 
-`request METHOD PATH` calls a route that this reference doesn't list. Take the route, its parameters and its body from guidance that the configured instance served in this session, never from a guess. `METHOD` is `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, and `PATH` starts with `/api/v1/`; percent-encode an ID as one segment, and pass query parameters with `--query`. `POST`, `PUT` and `PATCH` take `--body FILE`, whose JSON is sent exactly as saved. Save large answers with `--output FILE` and read the parts you need from there. The client refuses backtest routes here, and an answer that is a web page: the instance then has no such route.
+`request METHOD PATH` calls a route that this reference doesn't list. Take the route, its parameters and its body from guidance that the configured instance served in this session, never from a guess. `METHOD` is `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, and `PATH` starts with `/api/v1/`; percent-encode an ID as one segment, and pass query parameters with `--query`. `POST`, `PUT` and `PATCH` take `--body FILE`, whose JSON is sent exactly as saved. Save large answers with `--output FILE` and read the parts you need from there. The client refuses backtest routes here. It also refuses an answer that is a web page, because the instance then probably has no such route.
 
 ## Submit body and idempotency
 

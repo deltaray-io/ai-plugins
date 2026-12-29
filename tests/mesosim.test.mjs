@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
-import { mkdtemp, readFile, writeFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, readdir, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
@@ -103,6 +103,7 @@ test('request reaches a route that guidance names, and leaves backtests to their
     ['GET', '/api/v1/example', '--body', 'saved.json'], ['DELETE', '/api/v1/example/abc', '--body', 'saved.json'],
     ['POST', '/api/v1/example', '--body', 'same.json', '--output', './same.json'], ['GET', '/api/v1/example', '--query', 'a=1', '--query', 'a=2'],
     ['GET', '/api/v1/example', '--mode', 'Full'], ['GET', '/api/v1/example', '--timeout', '0'],
+    ['POST', '/api/v1/example', '--body', ''], ['POST', '/api/v1/example', '--body', 'saved.json', '--output', ''],
   ];
   for (const args of invalid) assert.throws(() => validateRequest(parseArgs(['request', ...args]).request), `Must reject request ${args.join(' ')}`);
 });
@@ -120,6 +121,16 @@ test('request sends the saved bytes to the configured instance and saves the ans
   const args = ['request', 'POST', '/api/v1/example', '--query', 'side=one', '--body', body, '--output', output];
   assert.equal(await requestApi({ origin, token }, parseArgs(args).request, { stdout: capture().stream, stderr: capture().stream }), 0);
   assert.equal(await readFile(output, 'utf8'), '{"Id":"abc"}');
+});
+
+test('an answer never replaces the saved request through a linked folder', async t => {
+  const dir = await folder(t); const body = join(dir, 'saved.json'); const text = '{"Key":"one"}';
+  await writeFile(body, text);
+  await symlink(dir, join(dir, 'linked'), 'junction');
+  const request = parseArgs(['request', 'POST', '/api/v1/example', '--body', join(dir, 'linked', 'saved.json'), '--output', body]).request;
+  const fetchImpl = () => assert.fail('No request may be sent');
+  await assert.rejects(requestApi({ origin: 'https://example.test', token }, request, { stdout: capture().stream, stderr: capture().stream, fetchImpl }), /must not overwrite/);
+  assert.equal(await readFile(body, 'utf8'), text);
 });
 
 test('request does not take a web page for an answer', async t => {

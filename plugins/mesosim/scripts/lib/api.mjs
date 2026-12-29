@@ -1,4 +1,4 @@
-import { readFile, open, rename, unlink } from 'node:fs/promises';
+import { readFile, open, rename, stat, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import { InputError } from './config.mjs';
@@ -73,6 +73,12 @@ export async function readJsonFile(path) {
   return { text, value: JSON.parse(text) };
 }
 
+// One file under two names, such as through a linked folder. A file that doesn't exist yet is no other file.
+async function isSameFile(first, second) {
+  const [a, b] = await Promise.all([first, second].map(path => stat(path, { bigint: true }).catch(() => undefined)));
+  return a !== undefined && b !== undefined && a.dev === b.dev && a.ino === b.ino;
+}
+
 export function validateStrategy(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       typeof value.StrategyName !== 'string' || !value.StrategyName.trim() || value.StrategyName.length > 128 ||
@@ -103,6 +109,7 @@ export async function requestApi(config, request, { stdout = process.stdout, std
   validateRequest(request);
   const { method, path, query = [], body, output, timeout = 60 } = request;
   let data;
+  if (body && output && await isSameFile(body, output)) throw new InputError('Response output must not overwrite the request file.');
   if (body) {
     const parsed = await readJsonFile(body);
     if (!request.guided) validateSubmission(parsed.value);
@@ -130,7 +137,7 @@ export async function requestApi(config, request, { stdout = process.stdout, std
   // An instance without the route can answer with its web application's page.
   if (request.guided && /^\s*text\/html\b/i.test(response.headers.get('content-type') ?? '')) {
     await response.body?.cancel();
-    stderr.write('The instance answered with a web page instead of an API response: it has no such route. Check the path against the guidance.\n');
+    stderr.write('The instance answered with a web page instead of an API response, so it probably has no such route. Check the path against the guidance, and the state before you repeat a request that changes something.\n');
     return 1;
   }
   // Write beside the destination, then rename only after a complete transfer.
